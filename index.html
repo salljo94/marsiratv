@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ms">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MarsiraTV Panel - Editor</title>
+  <style>
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;padding:16px;background:#f7fafc;color:#111}
+    h1{margin-top:0}
+    .container{max-width:980px;margin:0 auto}
+    textarea{width:100%;height:140px;font-family:monospace}
+    table{width:100%;border-collapse:collapse;margin-top:8px}
+    th,td{padding:8px;border:1px solid #ddd}
+    input,button,select{padding:8px;margin:4px 0}
+    .row{display:flex;gap:8px;align-items:center}
+    .small{font-size:13px;color:#555}
+    .actions{display:flex;gap:8px}
+    .btn{background:#0369a1;color:#fff;border:none;padding:8px 12px;border-radius:6px;cursor:pointer}
+    .btn.ghost{background:transparent;color:#0369a1;border:1px solid #0369a1}
+    .btn.danger{background:#dc2626}
+    .notice{background:#fff3cd;padding:8px;border-radius:6px;border:1px solid #ffeeba;color:#856404}
+    .success{background:#d1fae5;padding:8px;border-radius:6px;border:1px solid #34d399;color:#065f46}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>MarsiraTV — Panel Editor</h1>
+    <p class="small">Repo: <strong>salljo94/marsiratv</strong> · File: <strong>playlist.m3u</strong></p>
+
+    <div class="notice">
+      <strong>Nota:</strong> Untuk <em>Save</em> ke GitHub anda perlukan Personal Access Token (PAT). Gunakan scope <code>public_repo</code> untuk repo awam.
+    </div>
+
+    <div style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap">
+      <button id="loadBtn" class="btn">Load playlist</button>
+      <button id="parseBtn" class="btn ghost">Parse textarea</button>
+      <button id="exportBtn" class="btn ghost">Export M3U text</button>
+      <div style="flex:1"></div>
+      <input id="patInput" placeholder="GitHub PAT (untuk Save)" style="min-width:260px">
+      <button id="saveBtn" class="btn">Save to GitHub</button>
+    </div>
+
+    <div style="margin-top:12px;display:flex;gap:12px;align-items:flex-start">
+      <div style="flex:1">
+        <label><strong>Raw M3U (editable)</strong></label>
+        <textarea id="m3uText">#EXTM3U
+</textarea>
+        <div class="small">Edit ruangan di atas atau gunakan borang Add Channel di bawah untuk tambah baris baru.</div>
+      </div>
+      <div style="width:360px">
+        <label><strong>Add / Edit Channel</strong></label>
+        <div class="row"><input id="chName" placeholder="Nama channel (tampil)" style="flex:1"><input id="chGroup" placeholder="group-title" style="width:140px"></div>
+        <div class="row"><input id="chUrl" placeholder="URL stream (m3u8)" style="flex:1"></div>
+        <div class="row actions">
+          <button id="addBtn" class="btn">Add channel</button>
+          <button id="clearBtn" class="btn ghost">Clear fields</button>
+        </div>
+        <hr>
+        <div><strong>Preview</strong></div>
+        <div id="preview" style="background:#fff;padding:8px;border-radius:6px;border:1px solid #e5e7eb;height:220px;overflow:auto;font-family:monospace;font-size:13px"></div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:18px">Channel list</h3>
+    <div id="tableWrap"></div>
+
+    <div id="msg" style="margin-top:12px"></div>
+
+    <hr>
+    <p class="small">Deploy via GitHub Pages: commit file ini sebagai <code>index.html</code> dan aktifkan Pages di branch main (root).</p>
+  </div>
+
+<script>
+// Configuration
+const OWNER = 'salljo94';
+const REPO = 'marsiratv';
+const PATH = 'playlist.m3u';
+const BRANCH = 'main';
+
+const rawUrl = `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${PATH}`;
+const apiBase = 'https://api.github.com';
+
+// Helpers
+function el(id){return document.getElementById(id)}
+function showMsg(html, type=''){ el('msg').innerHTML = `<div class='${type==='ok'?'success':''}'>${html}</div>`; }
+
+function parseM3U(text){
+  const lines = text.split(/\r?\n/);
+  const items = [];
+  let cur = null;
+  for(let i=0;i<lines.length;i++){
+    const l = lines[i].trim();
+    if(!l) continue;
+    if(l.startsWith('#EXTINF')){
+      const name = l.split(',').slice(1).join(',').trim();
+      const groupMatch = l.match(/group-title=\"([^\"]*)\"/i);
+      const group = groupMatch?groupMatch[1]:'';
+      cur = {info:l, name:name, group:group, url:''};
+      items.push(cur);
+    } else if(l.startsWith('#')){
+    } else {
+      if(cur) cur.url = l;
+    }
+  }
+  return items;
+}
+
+function buildM3U(items){
+  let out = '#EXTM3U\n';
+  for(const it of items){
+    const grp = it.group?` group-title="${it.group}"` : '';
+    out += `#EXTINF:-1${grp}, ${it.name}\n${it.url}\n`;
+  }
+  return out;
+}
+
+function renderTable(items){
+  let html = '<table><thead><tr><th>#</th><th>Nama</th><th>Group</th><th>URL</th><th>Aksi</th></tr></thead><tbody>';
+  items.forEach((it, idx)=>{
+    html += `<tr><td>${idx+1}</td><td>${escapeHtml(it.name)}</td><td>${escapeHtml(it.group)}</td><td style="max-width:320px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${escapeHtml(it.url)}</td><td><button data-idx="${idx}" class="btn ghost editBtn">Edit</button> <button data-idx="${idx}" class="btn danger delBtn">Delete</button></td></tr>`;
+  });
+  html += '</tbody></table>';
+  el('tableWrap').innerHTML = html;
+  document.querySelectorAll('.delBtn').forEach(b=>b.addEventListener('click',e=>{
+    const i = +e.currentTarget.dataset.idx; items.splice(i,1); el('m3uText').value = buildM3U(items); renderTable(items);
+  }));
+  document.querySelectorAll('.editBtn').forEach(b=>b.addEventListener('click',e=>{
+    const i = +e.currentTarget.dataset.idx; const it = items[i]; el('chName').value=it.name; el('chGroup').value=it.group; el('chUrl').value=it.url;
+  }));
+}
+
+function escapeHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// UI
+el('loadBtn').addEventListener('click', async ()=>{
+  showMsg('Loading playlist...');
+  try{
+    const r = await fetch(rawUrl);
+    if(!r.ok) throw new Error('Tidak dapat muat playlist. Pastikan file berada di repo dan branch betul.');
+    const txt = await r.text();
+    el('m3uText').value = txt;
+    const items = parseM3U(txt);
+    renderTable(items);
+    el('preview').textContent = txt.slice(0,4000);
+    showMsg('Playlist dimuat. Anda boleh edit.','ok');
+  }catch(err){ showMsg(err.message); }
+});
+
+el('parseBtn').addEventListener('click', ()=>{
+  const txt = el('m3uText').value;
+  const items = parseM3U(txt);
+  renderTable(items);
+  el('preview').textContent = txt.slice(0,4000);
+  showMsg('Parsed dari textarea.');
+});
+
+el('addBtn').addEventListener('click', ()=>{
+  const name = el('chName').value.trim(); const group = el('chGroup').value.trim(); const url = el('chUrl').value.trim();
+  if(!name || !url){ alert('Sila isi Nama & URL'); return; }
+  const items = parseM3U(el('m3uText').value);
+  items.push({name:name,group:group,url:url});
+  const out = buildM3U(items);
+  el('m3uText').value = out; renderTable(items); el('preview').textContent = out.slice(0,4000);
+  el('chName').value=''; el('chGroup').value=''; el('chUrl').value='';
+  showMsg('Channel ditambah');
+});
+
+el('clearBtn').addEventListener('click', ()=>{ el('chName').value=''; el('chGroup').value=''; el('chUrl').value=''; });
+
+el('exportBtn').addEventListener('click', ()=>{
+  const blob = new Blob([el('m3uText').value], {type:'audio/x-mpegurl'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'playlist.m3u'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+});
+
+// Save to GitHub: Contents API
+el('saveBtn').addEventListener('click', async ()=>{
+  const token = el('patInput').value.trim();
+  if(!token){ alert('Sila masukkan GitHub PAT'); return; }
+  const content = el('m3uText').value;
+  showMsg('Mencari file di GitHub...');
+  try{
+    const getUrl = `${apiBase}/repos/${OWNER}/${REPO}/contents/${PATH}`;
+    const res = await fetch(getUrl);
+    if(!res.ok) throw new Error('Gagal baca file melalui API.');
+    const j = await res.json();
+    const sha = j.sha;
+    const b64 = btoa(unescape(encodeURIComponent(content)));
+    const putBody = { message: 'Update playlist via MarsiraTV panel', content: b64, sha: sha, branch: BRANCH };
+    const putRes = await fetch(getUrl, { method:'PUT', headers:{ Authorization: 'token '+token, 'Content-Type':'application/json'}, body: JSON.stringify(putBody)});
+    const putJson = await putRes.json();
+    if(putRes.ok){ showMsg('Berjaya simpan ke GitHub. Commit: ' + (putJson.commit && putJson.commit.sha ? putJson.commit.sha.slice(0,8):''),'ok'); }
+    else { console.error(putJson); throw new Error('Gagal simpan: ' + (putJson.message || JSON.stringify(putJson))); }
+  }catch(err){ showMsg('Error: '+err.message); }
+});
+
+// Auto-parse initial
+(function(){ const items = parseM3U(el('m3uText').value); renderTable(items); el('preview').textContent = el('m3uText').value.slice(0,4000); })();
+</script>
+</body>
+</html>
